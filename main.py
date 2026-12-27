@@ -1,10 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 import os
 import re
+import time
 import uuid
 import matplotlib.pyplot as plt
 import pdfplumber
 import telebot
+from telebot.apihelper import ApiTelegramException
 from fpdf import FPDF
 from google import genai
 
@@ -16,12 +18,13 @@ try:
 except ImportError:
     HAS_ARABIC_SHAPER = False
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "9167076015:AAHbbes7kg9t8MzH1qqHfxI1UKOnX7np1EU")
+# التتوكن الجديد الذي أرسلته
+BOT_TOKEN = "9081473491:AAHbDPu1QY5CsAOvbOZ9YNkd4ydKYX9uc6w"
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
-MAX_FILE_BYTES = 15 * 1024 * 1024  # 15 MB حد أقصى لحجم الملف
-MAX_CHUNKS_FOR_AI = 6  # حد أقصى للمقاطع لتفادي تجاوز الحصص أو الوقت
+MAX_FILE_BYTES = 15 * 1024 * 1024  # حد أقصى لحجم الملف 15 ميغابايت
+MAX_CHUNKS_FOR_AI = 6
 
 bot = telebot.TeleBot(BOT_TOKEN, threaded=True, num_threads=8)
 executor = ThreadPoolExecutor(max_workers=4)
@@ -37,7 +40,7 @@ FONT_BOLD = "DejaVuSans-Bold.ttf"
 
 
 def reshape_ar(text: str) -> str:
-    """إعادة تشكيل النص العربي وتحديد اتجاهه للعرض الصحيح في Matplotlib و FPDF."""
+    """إعادة تشكيل النص العربي وتحديد اتجاهه للعرض الصحيح."""
     if not text:
         return ""
     if HAS_ARABIC_SHAPER:
@@ -49,7 +52,7 @@ def reshape_ar(text: str) -> str:
 
 
 def split_text_chunks(text: str, chunk_size: int = 4500) -> list[str]:
-    """تقسيم النص الطويل إلى مقاطع متماسكة دون تقطيع الكلمات بمنتصفها."""
+    """تقسيم النص الطويل إلى مقاطع متماسكة دون تقطيع الكلمات."""
     text = text.strip()
     if not text:
         return []
@@ -100,7 +103,7 @@ class PDF(FPDF):
         self.ln(3)
 
     def write_smart_block(self, text: str, font_size: int = 10, line_h: float = 6.5, force_ar: bool = False):
-        """كتابة نص طويل بأمان على عدة صفحات مع دعم العربية عند توفر الخط."""
+        """كتابة نص طويل بأمان على عدة صفحات مع دعم العربية."""
         if not text:
             return
         self.body_font("", font_size)
@@ -109,7 +112,6 @@ class PDF(FPDF):
             if not p:
                 self.ln(line_h * 0.5)
                 continue
-            # تقسيم الفقرات الطويلة جداً إلى أجزاء متوسطة لتفادي مشاكل multi_cell
             for sub_part in split_text_chunks(p, chunk_size=900):
                 rendered = reshape_ar(sub_part) if (force_ar and self.has_unicode_font) else sub_part
                 if not self.has_unicode_font:
@@ -156,7 +158,7 @@ def compute_stats(text: str) -> dict:
 
 
 def generate_chart(stats: dict, output_path: str):
-    """توليد مخطط بياني يوضح توزيع أطوال الكلمات في الملف."""
+    """توليد مخطط بياني يوضح توزيع أطوال الكلمات."""
     if os.path.exists(FONT_REGULAR):
         plt.rcParams["font.sans-serif"] = ["DejaVu Sans"]
     plt.rcParams["axes.unicode_minus"] = False
@@ -192,18 +194,20 @@ def generate_chart(stats: dict, output_path: str):
 
 
 def call_gemini(prompt: str) -> str:
-    """استدعاء نموذج Gemini بأمان."""
     if not gemini_client:
         return ""
-    response = gemini_client.models.generate_content(
-        model=GEMINI_MODEL,
-        contents=prompt,
-    )
-    return (response.text or "").strip()
+    try:
+        response = gemini_client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=prompt,
+        )
+        return (response.text or "").strip()
+    except Exception:
+        return ""
 
 
 def analyze_with_ai(text: str) -> dict:
-    """تحليل النص وتوليد ملخص عربي وشرح عراقي مبسط للمحتوى الفعلي."""
+    """تحليل النص وتوليد ملخص عربي وشرح عراقي عبر الذكاء الاصطناعي."""
     if not text:
         return {
             "summary_ar": "لم يتم العثور على نص مقروء داخل الملف لتحليله.",
@@ -216,48 +220,54 @@ def analyze_with_ai(text: str) -> dict:
             "iraqi_ar": "عيني، حتى أترجملك وأشرحلك محتوى الملف فعلياً، ضيف GEMINI_API_KEY بمتغيرات البيئة.",
         }
 
-    chunks = split_text_chunks(text, chunk_size=4500)[:MAX_CHUNKS_FOR_AI]
+    try:
+        chunks = split_text_chunks(text, chunk_size=4500)[:MAX_CHUNKS_FOR_AI]
 
-    if len(chunks) == 1:
-        prompt = (
-            "أنت مساعد هندسي وتعليمي خبير. حلل النص التالي بدقة وأرجع:\n"
-            "1) ملخصاً عربياً منظماً يغطي الأفكار والمفاهيم الأساسية (وإذا كان بالإنجليزية لخّصه وترجمه بدقة إلى العربية).\n"
-            "2) شرحاً مبسطاً وسلساً باللهجة العراقية الودية يوضح الفكرة كأنك تشرح لطالب هندسة.\n"
-            "افصل بين القسمين بالعنوان الدقيق [IRAQI_EXPLANATION].\n\n"
-            f"النص:\n{chunks[0]}"
-        )
-        out = call_gemini(prompt)
-    else:
-        partial_notes = []
-        for idx, ch in enumerate(chunks, start=1):
-            part_prompt = (
-                f"لخّص المقطع رقم {idx} من {len(chunks)} بدقة وباللغة العربية، "
-                "مع الحفاظ على المصطلحات الهندسية أو العلمية المهمة:\n\n"
-                f"{ch}"
+        if len(chunks) == 1:
+            prompt = (
+                "أنت مساعد هندسي وتعليمي خبير. حلل النص التالي بدقة وأرجع:\n"
+                "1) ملخصاً عربياً منظماً يغطي الأفكار والمفاهيم الأساسية.\n"
+                "2) شرحاً مبسطاً وسلساً باللهجة العراقية الودية يوضح الفكرة.\n"
+                "افصل بين القسمين بالعنوان الدقيق [IRAQI_EXPLANATION].\n\n"
+                f"النص:\n{chunks[0]}"
             )
-            note = call_gemini(part_prompt)
-            if note:
-                partial_notes.append(f"--- جزء {idx} ---\n{note}")
+            out = call_gemini(prompt)
+        else:
+            partial_notes = []
+            for idx, ch in enumerate(chunks, start=1):
+                part_prompt = f"لخّص المقطع رقم {idx} من {len(chunks)} بدقة وباللغة العربية:\n\n{ch}"
+                note = call_gemini(part_prompt)
+                if note:
+                    partial_notes.append(f"--- جزء {idx} ---\n{note}")
 
-        combined_notes = "\n\n".join(partial_notes)
-        final_prompt = (
-            "بناءً على الملخصات الجزئية التالية للمستند، اكتب:\n"
-            "1) ملخصاً عربياً شاملاً ومنظماً للنقاط الرئيسية.\n"
-            "2) شرحاً مبسطاً وواضحاً باللهجة العراقية الودية يقرّب الفكرة للقارئ.\n"
-            "افصل بين القسمين بالعنوان الدقيق [IRAQI_EXPLANATION].\n\n"
-            f"{combined_notes}"
-        )
-        out = call_gemini(final_prompt)
+            combined_notes = "\n\n".join(partial_notes)
+            final_prompt = (
+                "بناءً على الملخصات الجزئية التالية للمستند، اكتب:\n"
+                "1) ملخصاً عربياً شاملاً ومنظماً للنقاط الرئيسية.\n"
+                "2) شرحاً مبسطاً وواضحاً باللهجة العراقية الودية.\n"
+                "افصل بين القسمين بالعنوان الدقيق [IRAQI_EXPLANATION].\n\n"
+                f"{combined_notes}"
+            )
+            out = call_gemini(final_prompt)
 
-    if "[IRAQI_EXPLANATION]" in out:
-        summary_part, iraqi_part = out.split("[IRAQI_EXPLANATION]", 1)
-    else:
-        summary_part, iraqi_part = out, out
+        if not out:
+            raise ValueError("Empty response from AI")
 
-    return {
-        "summary_ar": summary_part.strip() or "تعذر توليد ملخص عربي.",
-        "iraqi_ar": iraqi_part.strip() or "تعذر توليد شرح باللهجة العراقية.",
-    }
+        if "[IRAQI_EXPLANATION]" in out:
+            summary_part, iraqi_part = out.split("[IRAQI_EXPLANATION]", 1)
+        else:
+            summary_part, iraqi_part = out, out
+
+        return {
+            "summary_ar": summary_part.strip() or "تعذر توليد ملخص عربي.",
+            "iraqi_ar": iraqi_part.strip() or "تعذر توليد شرح باللهجة العراقية.",
+        }
+
+    except Exception as e:
+        return {
+            "summary_ar": f"تعذر إكمال التحليل عبر الذكاء الاصطناعي حالياً: {e}",
+            "iraqi_ar": "عيني، صار خلل مؤقت بالاتصال بالذكاء الاصطناعي؛ حاول مرة ثانية لاحقاً.",
+        }
 
 
 def build_pdf(raw_text: str, ai_out: dict, stats: dict, chart_path: str, output_pdf_path: str):
@@ -390,5 +400,23 @@ def handle_docs(message):
 
 
 if __name__ == "__main__":
-    print("🤖 البوت يعمل بأقصى جاهزية...")
-    bot.infinity_polling(skip_pending=True)
+    print("🤖 البوت يعمل بأقصى جاهزية واستقرار...")
+    try:
+        bot.remove_webhook()
+    except Exception:
+        pass
+
+    # حلقة تشغيل آمنة تتعامل مع خطأ التعارض 409 تلقائياً دون إيقاف الخدمة
+    while True:
+        try:
+            bot.infinity_polling(timeout=30, long_polling_timeout=25, skip_pending=True)
+        except ApiTelegramException as e:
+            if e.error_code == 409:
+                print("⚠️ تعارض 409: هناك نسخة أخرى تستخدم التوكن. إعادة المحاولة بعد 10 ثوانٍ...")
+                time.sleep(10)
+            else:
+                print(f"⚠️ خطأ من Telegram API ({e.error_code}): {e}. إعادة المحاولة بعد 5 ثوانٍ...")
+                time.sleep(5)
+        except Exception as e:
+            print(f"⚠️ خطأ غير متوقع في التشغيل: {e}. إعادة المحاولة بعد 5 ثوانٍ...")
+            time.sleep(5)

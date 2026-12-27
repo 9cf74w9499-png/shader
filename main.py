@@ -4,8 +4,7 @@ import matplotlib.pyplot as plt
 import pdfplumber
 from fpdf import FPDF
 
-# ضع توكن البت الخاص بك هنا (الحصول عليه من BotFather)
-TOKEN = "YOUR_TELEGRAM_BOT_TOKEN"
+TOKEN = "9167076015:AAHbbes7kg9t8MzH1qqHfxI1UKOnX7np1EU"
 bot = telebot.TeleBot(TOKEN)
 
 # مجلد مؤقت لحفظ الملفات المعالجة

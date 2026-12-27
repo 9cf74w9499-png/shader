@@ -15,8 +15,8 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 class PDF(FPDF):
 def __init__(self):
-   super().__init__()
-    self.add_font(
+super().__init__()
+self.add_font(
         "DejaVuSans", "", "DejaVuSans.ttf", uni=True
     )
     self.add_font(

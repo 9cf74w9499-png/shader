@@ -1,0 +1,4 @@
+pyTelegramBotAPI
+matplotlib
+pdfplumber
+fpdf

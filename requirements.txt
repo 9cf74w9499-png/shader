@@ -2,3 +2,5 @@ pyTelegramBotAPI
 matplotlib
 pdfplumber
 fpdf
+python-bidi
+arabic-reshaper

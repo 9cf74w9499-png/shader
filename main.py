@@ -14,7 +14,13 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 class PDF(FPDF):
-    def header(self):
+def __init__(self):
+   super().__init__()
+    self.add_font(
+        "DejaVuSans", "", "DejaVuSans.ttf", uni=True
+    )
+    self.add_font(
+        "DejaVuSans", "B", "DejaVuSans-Bold.ttf", uni=True  )    def header(self):
         # إعداد رأس الصفحة للمستند المخرج
         self.set_font('Arial', 'B', 12)
         self.cell(0, 10, 'AI Document Analysis & Educational Report', 0, 1, 'C')

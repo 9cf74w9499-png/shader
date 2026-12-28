@@ -1,7 +1,9 @@
 pyTelegramBotAPI
-matplotlib
-pdfplumber
-fpdf
-python-bidi
-arabic-reshaper
 google-genai
+pdfplumber
+matplotlib
+fpdf2
+arabic-reshaper
+python-bidi
+flask
+

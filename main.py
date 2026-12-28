@@ -1,14 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 import os
 import re
-import time
 import uuid
 import matplotlib.pyplot as plt
 import pdfplumber
 import telebot
 from fpdf import FPDF
 from google import genai
-from telebot.apihelper import ApiTelegramException
 
 try:
     import arabic_reshaper
@@ -22,7 +20,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "9167076015:AAHbbes7kg9t8MzH1qqHfxI1UKOnX7np1
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
-MAX_FILE_BYTES = 15 * 1024 * 1024  # 15 MB
+MAX_FILE_BYTES = 15 * 1024 * 1024
 MAX_CHUNKS_FOR_AI = 6
 
 bot = telebot.TeleBot(BOT_TOKEN, threaded=True, num_threads=8)
@@ -34,8 +32,29 @@ OUTPUT_DIR = "outputs"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-FONT_REGULAR = "DejaVuSans.ttf"
-FONT_BOLD = "DejaVuSans-Bold.ttf"
+# مسارات محتملة للخط في أنظمة لينكس (مثل Render) أو المجلد المحلي
+POSSIBLE_FONT_PATHS = [
+    "DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+]
+
+POSSIBLE_BOLD_PATHS = [
+    "DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+]
+
+
+def find_font_path(paths):
+    for p in paths:
+        if os.path.exists(p):
+            return p
+    return None
+
+
+FONT_REGULAR = find_font_path(POSSIBLE_FONT_PATHS)
+FONT_BOLD = find_font_path(POSSIBLE_BOLD_PATHS)
 
 
 def reshape_ar(text: str) -> str:
@@ -79,23 +98,25 @@ class PDF(FPDF):
         super().__init__()
         self.set_auto_page_break(auto=True, margin=15)
         self.has_unicode_font = False
-        if os.path.exists(FONT_REGULAR):
-            self.add_font("DejaVuSans", "", FONT_REGULAR, uni=True)
-            bold_path = FONT_BOLD if os.path.exists(FONT_BOLD) else FONT_REGULAR
-            self.add_font("DejaVuSans", "B", bold_path, uni=True)
-            self.has_unicode_font = True
+
+        if FONT_REGULAR:
+            try:
+                self.add_font("DejaVuSans", "", FONT_REGULAR, uni=True)
+                bold_to_use = FONT_BOLD if FONT_BOLD else FONT_REGULAR
+                self.add_font("DejaVuSans", "B", bold_to_use, uni=True)
+                self.has_unicode_font = True
+            except Exception as e:
+                print(f"⚠️ تحذير: تعذر تسجيل الخط العربي في FPDF: {e}")
 
     def body_font(self, style: str = "", size: int = 10):
         if self.has_unicode_font:
             self.set_font("DejaVuSans", style, size)
         else:
-            self.set_font("Arial", style, size)
+            # استخدام خط افتراضي آمن للأحرف اللاتينية فقط إذا غاب خط Unicode
+            self.set_font("Helvetica", style, size)
 
     def header(self):
-        if self.has_unicode_font:
-            self.set_font("DejaVuSans", "B", 11)
-        else:
-            self.set_font("Arial", "B", 11)
+        self.body_font("B", 11)
         self.cell(0, 10, "AI Engineering & Document Report", ln=True, align="C")
         self.ln(3)
 
@@ -152,7 +173,7 @@ def compute_stats(text: str) -> dict:
 
 
 def generate_chart(stats: dict, output_path: str):
-    if os.path.exists(FONT_REGULAR):
+    if FONT_REGULAR:
         plt.rcParams["font.sans-serif"] = ["DejaVu Sans"]
     plt.rcParams["axes.unicode_minus"] = False
 
@@ -189,11 +210,14 @@ def generate_chart(stats: dict, output_path: str):
 def call_gemini(prompt: str) -> str:
     if not gemini_client:
         return ""
-    response = gemini_client.models.generate_content(
-        model=GEMINI_MODEL,
-        contents=prompt,
-    )
-    return (response.text or "").strip()
+    try:
+        response = gemini_client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=prompt,
+        )
+        return (response.text or "").strip()
+    except Exception:
+        return ""
 
 
 def analyze_with_ai(text: str) -> dict:
@@ -241,6 +265,9 @@ def analyze_with_ai(text: str) -> dict:
             )
             out = call_gemini(final_prompt)
 
+        if not out:
+            raise Exception("استجابة النموذج فارغة.")
+
         if "[IRAQI_EXPLANATION]" in out:
             summary_part, iraqi_part = out.split("[IRAQI_EXPLANATION]", 1)
         else:
@@ -262,6 +289,7 @@ def build_pdf(raw_text: str, ai_out: dict, stats: dict, chart_path: str, output_
     pdf = PDF()
     pdf.add_page()
 
+    # الملخص العربي
     pdf.body_font("B", 12)
     ar_heading = "--- الملخص والتحليل العربي ---"
     pdf.cell(
@@ -272,6 +300,7 @@ def build_pdf(raw_text: str, ai_out: dict, stats: dict, chart_path: str, output_
     )
     pdf.write_smart_block(ai_out["summary_ar"], font_size=10, line_h=6.5, force_ar=True)
 
+    # الشرح باللهجة العراقية
     pdf.add_page()
     pdf.body_font("B", 12)
     iq_heading = "--- الشرح باللهجة العراقية ---"
@@ -283,6 +312,7 @@ def build_pdf(raw_text: str, ai_out: dict, stats: dict, chart_path: str, output_
     )
     pdf.write_smart_block(ai_out["iraqi_ar"], font_size=10, line_h=6.5, force_ar=True)
 
+    # الإحصائيات والمخطط
     pdf.add_page()
     pdf.body_font("B", 12)
     st_heading = "--- الإحصائيات والمخطط البياني ---"
@@ -303,6 +333,7 @@ def build_pdf(raw_text: str, ai_out: dict, stats: dict, chart_path: str, output_
         pdf.ln(5)
         pdf.image(chart_path, x=30, w=150)
 
+    # مقتطف من النص الأصلي
     if raw_text:
         pdf.add_page()
         pdf.body_font("B", 11)
@@ -388,13 +419,16 @@ if __name__ == "__main__":
         bot.remove_webhook()
     except Exception:
         pass
+    
+    import time
+    from telebot.apihelper import ApiTelegramException
 
     while True:
         try:
             bot.infinity_polling(timeout=30, long_polling_timeout=25)
         except ApiTelegramException as e:
             if e.error_code == 409:
-                print("⚠️ تعارض 409: نسخة أخرى تعمل بنفس التوكن. جاري إعادة المحاولة بعد 10 ثوانٍ...")
+                print("⚠️ تعارض 409: نسخة أخرى تستخدم التوكن. إعادة المحاولة بعد 10 ثوانٍ...")
                 time.sleep(10)
             else:
                 print(f"⚠️ خطأ Telegram API ({e.error_code}): {e}. إعادة المحاولة بعد 5 ثوانٍ...")

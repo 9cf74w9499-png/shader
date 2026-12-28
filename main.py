@@ -6,9 +6,9 @@ import uuid
 import matplotlib.pyplot as plt
 import pdfplumber
 import telebot
-from telebot.apihelper import ApiTelegramException
 from fpdf import FPDF
 from google import genai
+from telebot.apihelper import ApiTelegramException
 
 try:
     import arabic_reshaper
@@ -18,12 +18,11 @@ try:
 except ImportError:
     HAS_ARABIC_SHAPER = False
 
-# التتوكن الجديد الذي أرسلته
-BOT_TOKEN = "9081473491:AAHbDPu1QY5CsAOvbOZ9YNkd4ydKYX9uc6w"
+BOT_TOKEN = os.getenv("BOT_TOKEN", "9167076015:AAHbbes7kg9t8MzH1qqHfxI1UKOnX7np1EU")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
-MAX_FILE_BYTES = 15 * 1024 * 1024  # حد أقصى لحجم الملف 15 ميغابايت
+MAX_FILE_BYTES = 15 * 1024 * 1024  # 15 MB
 MAX_CHUNKS_FOR_AI = 6
 
 bot = telebot.TeleBot(BOT_TOKEN, threaded=True, num_threads=8)
@@ -40,7 +39,6 @@ FONT_BOLD = "DejaVuSans-Bold.ttf"
 
 
 def reshape_ar(text: str) -> str:
-    """إعادة تشكيل النص العربي وتحديد اتجاهه للعرض الصحيح."""
     if not text:
         return ""
     if HAS_ARABIC_SHAPER:
@@ -52,7 +50,6 @@ def reshape_ar(text: str) -> str:
 
 
 def split_text_chunks(text: str, chunk_size: int = 4500) -> list[str]:
-    """تقسيم النص الطويل إلى مقاطع متماسكة دون تقطيع الكلمات."""
     text = text.strip()
     if not text:
         return []
@@ -103,7 +100,6 @@ class PDF(FPDF):
         self.ln(3)
 
     def write_smart_block(self, text: str, font_size: int = 10, line_h: float = 6.5, force_ar: bool = False):
-        """كتابة نص طويل بأمان على عدة صفحات مع دعم العربية."""
         if not text:
             return
         self.body_font("", font_size)
@@ -121,7 +117,6 @@ class PDF(FPDF):
 
 
 def extract_text(file_path: str) -> str:
-    """استخراج النص من ملفات PDF أو الملفات النصية."""
     ext = os.path.splitext(file_path)[1].lower()
     if ext == ".pdf":
         pages_text = []
@@ -137,7 +132,6 @@ def extract_text(file_path: str) -> str:
 
 
 def compute_stats(text: str) -> dict:
-    """حساب إحصائيات فعلية للنص المستخرج."""
     words = re.findall(r"\b\w+\b", text, flags=re.UNICODE)
     lines = [ln for ln in text.splitlines() if ln.strip()]
     chars = len(text)
@@ -158,7 +152,6 @@ def compute_stats(text: str) -> dict:
 
 
 def generate_chart(stats: dict, output_path: str):
-    """توليد مخطط بياني يوضح توزيع أطوال الكلمات."""
     if os.path.exists(FONT_REGULAR):
         plt.rcParams["font.sans-serif"] = ["DejaVu Sans"]
     plt.rcParams["axes.unicode_minus"] = False
@@ -196,18 +189,14 @@ def generate_chart(stats: dict, output_path: str):
 def call_gemini(prompt: str) -> str:
     if not gemini_client:
         return ""
-    try:
-        response = gemini_client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=prompt,
-        )
-        return (response.text or "").strip()
-    except Exception:
-        return ""
+    response = gemini_client.models.generate_content(
+        model=GEMINI_MODEL,
+        contents=prompt,
+    )
+    return (response.text or "").strip()
 
 
 def analyze_with_ai(text: str) -> dict:
-    """تحليل النص وتوليد ملخص عربي وشرح عراقي عبر الذكاء الاصطناعي."""
     if not text:
         return {
             "summary_ar": "لم يتم العثور على نص مقروء داخل الملف لتحليله.",
@@ -227,7 +216,7 @@ def analyze_with_ai(text: str) -> dict:
             prompt = (
                 "أنت مساعد هندسي وتعليمي خبير. حلل النص التالي بدقة وأرجع:\n"
                 "1) ملخصاً عربياً منظماً يغطي الأفكار والمفاهيم الأساسية.\n"
-                "2) شرحاً مبسطاً وسلساً باللهجة العراقية الودية يوضح الفكرة.\n"
+                "2) شرحاً مبسطاً وسلساً باللهجة العراقية الودية.\n"
                 "افصل بين القسمين بالعنوان الدقيق [IRAQI_EXPLANATION].\n\n"
                 f"النص:\n{chunks[0]}"
             )
@@ -235,7 +224,9 @@ def analyze_with_ai(text: str) -> dict:
         else:
             partial_notes = []
             for idx, ch in enumerate(chunks, start=1):
-                part_prompt = f"لخّص المقطع رقم {idx} من {len(chunks)} بدقة وباللغة العربية:\n\n{ch}"
+                part_prompt = (
+                    f"لخّص المقطع رقم {idx} من {len(chunks)} بدقة وباللغة العربية:\n\n{ch}"
+                )
                 note = call_gemini(part_prompt)
                 if note:
                     partial_notes.append(f"--- جزء {idx} ---\n{note}")
@@ -250,9 +241,6 @@ def analyze_with_ai(text: str) -> dict:
             )
             out = call_gemini(final_prompt)
 
-        if not out:
-            raise ValueError("Empty response from AI")
-
         if "[IRAQI_EXPLANATION]" in out:
             summary_part, iraqi_part = out.split("[IRAQI_EXPLANATION]", 1)
         else:
@@ -266,16 +254,14 @@ def analyze_with_ai(text: str) -> dict:
     except Exception as e:
         return {
             "summary_ar": f"تعذر إكمال التحليل عبر الذكاء الاصطناعي حالياً: {e}",
-            "iraqi_ar": "عيني، صار خلل مؤقت بالاتصال بالذكاء الاصطناعي؛ حاول مرة ثانية لاحقاً.",
+            "iraqi_ar": "عيني، صار خلل مؤقت بالاتصال بالذكاء الاصطناعي؛ راجع المفتاح أو الحصة وجرب مرة ثانية.",
         }
 
 
 def build_pdf(raw_text: str, ai_out: dict, stats: dict, chart_path: str, output_pdf_path: str):
-    """بناء ملف PDF نهائي منظم متعدد الصفحات."""
     pdf = PDF()
     pdf.add_page()
 
-    # الملخص العربي
     pdf.body_font("B", 12)
     ar_heading = "--- الملخص والتحليل العربي ---"
     pdf.cell(
@@ -286,7 +272,6 @@ def build_pdf(raw_text: str, ai_out: dict, stats: dict, chart_path: str, output_
     )
     pdf.write_smart_block(ai_out["summary_ar"], font_size=10, line_h=6.5, force_ar=True)
 
-    # الشرح باللهجة العراقية
     pdf.add_page()
     pdf.body_font("B", 12)
     iq_heading = "--- الشرح باللهجة العراقية ---"
@@ -298,7 +283,6 @@ def build_pdf(raw_text: str, ai_out: dict, stats: dict, chart_path: str, output_
     )
     pdf.write_smart_block(ai_out["iraqi_ar"], font_size=10, line_h=6.5, force_ar=True)
 
-    # الإحصائيات والمخطط
     pdf.add_page()
     pdf.body_font("B", 12)
     st_heading = "--- الإحصائيات والمخطط البياني ---"
@@ -319,7 +303,6 @@ def build_pdf(raw_text: str, ai_out: dict, stats: dict, chart_path: str, output_
         pdf.ln(5)
         pdf.image(chart_path, x=30, w=150)
 
-    # مقتطف من النص الأصلي
     if raw_text:
         pdf.add_page()
         pdf.body_font("B", 11)
@@ -400,23 +383,22 @@ def handle_docs(message):
 
 
 if __name__ == "__main__":
-    print("🤖 البوت يعمل بأقصى جاهزية واستقرار...")
+    print("🤖 البوت يعمل بأقصى جاهزية...")
     try:
         bot.remove_webhook()
     except Exception:
         pass
 
-    # حلقة تشغيل آمنة تتعامل مع خطأ التعارض 409 تلقائياً دون إيقاف الخدمة
     while True:
         try:
-            bot.infinity_polling(timeout=30, long_polling_timeout=25, skip_pending=True)
+            bot.infinity_polling(timeout=30, long_polling_timeout=25)
         except ApiTelegramException as e:
             if e.error_code == 409:
-                print("⚠️ تعارض 409: هناك نسخة أخرى تستخدم التوكن. إعادة المحاولة بعد 10 ثوانٍ...")
+                print("⚠️ تعارض 409: نسخة أخرى تعمل بنفس التوكن. جاري إعادة المحاولة بعد 10 ثوانٍ...")
                 time.sleep(10)
             else:
-                print(f"⚠️ خطأ من Telegram API ({e.error_code}): {e}. إعادة المحاولة بعد 5 ثوانٍ...")
+                print(f"⚠️ خطأ Telegram API ({e.error_code}): {e}. إعادة المحاولة بعد 5 ثوانٍ...")
                 time.sleep(5)
         except Exception as e:
-            print(f"⚠️ خطأ غير متوقع في التشغيل: {e}. إعادة المحاولة بعد 5 ثوانٍ...")
+            print(f"⚠️ خطأ غير متوقع: {e}. إعادة المحاولة بعد 5 ثوانٍ...")
             time.sleep(5)

@@ -1,14 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 import os
 import re
-import time
 import uuid
 import matplotlib.pyplot as plt
 import pdfplumber
 import telebot
 from fpdf import FPDF
 from google import genai
-from telebot.apihelper import ApiTelegramException
 
 try:
     import arabic_reshaper
@@ -22,7 +20,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "9167076015:AAHbbes7kg9t8MzH1qqHfxI1UKOnX7np1
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
-MAX_FILE_BYTES = 15 * 1024 * 1024  # 15 MB
+MAX_FILE_BYTES = 15 * 1024 * 1024
 MAX_CHUNKS_FOR_AI = 6
 
 bot = telebot.TeleBot(BOT_TOKEN, threaded=True, num_threads=8)
@@ -39,7 +37,6 @@ FONT_BOLD = "DejaVuSans-Bold.ttf"
 
 
 def reshape_ar(text: str) -> str:
-    """إعادة تشكيل النص العربي وتحديد اتجاهه للعرض الصحيح."""
     if not text:
         return ""
     if HAS_ARABIC_SHAPER:
@@ -80,33 +77,28 @@ class PDF(FPDF):
         super().__init__()
         self.set_auto_page_break(auto=True, margin=15)
         self.has_unicode_font = False
-        
-        # تحميل خط DejaVuSans ليدعم العربية بالكامل ويتجنب خطأ Helvetica
         if os.path.exists(FONT_REGULAR):
             self.add_font("DejaVuSans", "", FONT_REGULAR, uni=True)
             bold_path = FONT_BOLD if os.path.exists(FONT_BOLD) else FONT_REGULAR
             self.add_font("DejaVuSans", "B", bold_path, uni=True)
             self.has_unicode_font = True
 
-    def set_safe_font(self, style: str = "", size: int = 10):
-        """تحديد الخط الآمن (DejaVuSans إن وجد، وإلا Helvetica مع تحذير)."""
+    def body_font(self, style: str = "", size: int = 10):
+        # استخدام DejaVuSans دائماً لتجنب خطأ الحروف العربية مع Helvetica
         if self.has_unicode_font:
             self.set_font("DejaVuSans", style, size)
         else:
-            # إذا لم يُوجد ملف الخط، نستخدم Helvetica العادي (للحروف الإنجليزية فقط)
-            s = "B" if style == "B" else ""
-            self.set_font("Helvetica", s, size)
+            self.set_font("Arial", style, size)
 
     def header(self):
-        self.set_safe_font("B", 11)
-        header_text = "AI Engineering & Document Report"
-        self.cell(0, 10, txt=reshape_ar(header_text) if self.has_unicode_font else header_text, ln=True, align="C")
+        self.body_font("B", 11)
+        self.cell(0, 10, "AI Engineering & Document Report", ln=True, align="C")
         self.ln(3)
 
     def write_smart_block(self, text: str, font_size: int = 10, line_h: float = 6.5, force_ar: bool = False):
         if not text:
             return
-        self.set_safe_font("", font_size)
+        self.body_font("", font_size)
         for paragraph in text.splitlines():
             p = paragraph.strip()
             if not p:
@@ -193,11 +185,14 @@ def generate_chart(stats: dict, output_path: str):
 def call_gemini(prompt: str) -> str:
     if not gemini_client:
         return ""
-    response = gemini_client.models.generate_content(
-        model=GEMINI_MODEL,
-        contents=prompt,
-    )
-    return (response.text or "").strip()
+    try:
+        response = gemini_client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=prompt,
+        )
+        return (response.text or "").strip()
+    except Exception:
+        return ""
 
 
 def analyze_with_ai(text: str) -> dict:
@@ -266,25 +261,37 @@ def build_pdf(raw_text: str, ai_out: dict, stats: dict, chart_path: str, output_
     pdf = PDF()
     pdf.add_page()
 
-    # الملخص العربي
-    pdf.set_safe_font("B", 12)
+    pdf.body_font("B", 12)
     ar_heading = "--- الملخص والتحليل العربي ---"
-    pdf.cell(0, 10, txt=reshape_ar(ar_heading) if pdf.has_unicode_font else ar_heading, ln=True)
+    pdf.cell(
+        0,
+        10,
+        txt=reshape_ar(ar_heading) if pdf.has_unicode_font else ar_heading,
+        ln=True,
+    )
     pdf.write_smart_block(ai_out["summary_ar"], font_size=10, line_h=6.5, force_ar=True)
 
-    # الشرح باللهجة العراقية
     pdf.add_page()
-    pdf.set_safe_font("B", 12)
+    pdf.body_font("B", 12)
     iq_heading = "--- الشرح باللهجة العراقية ---"
-    pdf.cell(0, 10, txt=reshape_ar(iq_heading) if pdf.has_unicode_font else iq_heading, ln=True)
+    pdf.cell(
+        0,
+        10,
+        txt=reshape_ar(iq_heading) if pdf.has_unicode_font else iq_heading,
+        ln=True,
+    )
     pdf.write_smart_block(ai_out["iraqi_ar"], font_size=10, line_h=6.5, force_ar=True)
 
-    # الإحصائيات والمخطط
     pdf.add_page()
-    pdf.set_safe_font("B", 12)
+    pdf.body_font("B", 12)
     st_heading = "--- الإحصائيات والمخطط البياني ---"
-    pdf.cell(0, 10, txt=reshape_ar(st_heading) if pdf.has_unicode_font else st_heading, ln=True)
-    pdf.set_safe_font("", 10)
+    pdf.cell(
+        0,
+        10,
+        txt=reshape_ar(st_heading) if pdf.has_unicode_font else st_heading,
+        ln=True,
+    )
+    pdf.body_font("", 10)
     stats_summary = (
         f"Total Words: {stats['words']} | Lines: {stats['lines']} | "
         f"Characters: {stats['chars']} | Avg Word Length: {stats['avg_word_len']}"
@@ -295,10 +302,9 @@ def build_pdf(raw_text: str, ai_out: dict, stats: dict, chart_path: str, output_
         pdf.ln(5)
         pdf.image(chart_path, x=30, w=150)
 
-    # مقتطف من النص الأصلي
     if raw_text:
         pdf.add_page()
-        pdf.set_safe_font("B", 11)
+        pdf.body_font("B", 11)
         pdf.cell(0, 10, txt="--- Extracted Source Excerpt ---", ln=True)
         excerpt = raw_text[:2500]
         pdf.write_smart_block(excerpt, font_size=9, line_h=6.0, force_ar=True)
@@ -315,7 +321,10 @@ def _process_document_job(message):
     try:
         file_size = message.document.file_size or 0
         if file_size > MAX_FILE_BYTES:
-            bot.reply_to(message, "⚠️ حجم الملف كبير جداً. الحد الأقصى المسموح به حالياً هو 15 ميغابايت.")
+            bot.reply_to(
+                message,
+                "⚠️ حجم الملف كبير جداً. الحد الأقصى المسموح به حالياً هو 15 ميغابايت.",
+            )
             return
 
         bot.reply_to(message, "⏳ جاري استلام الملف وتحليله وإعداد التقرير...")
@@ -374,16 +383,17 @@ def handle_docs(message):
 
 if __name__ == "__main__":
     print("🤖 البوت يعمل بأقصى جاهزية...")
-    
-    # تنظيف أي webhook قديم لمنع خطأ 409
     try:
         bot.remove_webhook()
     except Exception:
         pass
 
+    import time
+    from telebot.apihelper import ApiTelegramException
+
     while True:
         try:
-            bot.infinity_polling(timeout=30, long_polling_timeout=25, skip_pending=True)
+            bot.infinity_polling(timeout=30, long_polling_timeout=25)
         except ApiTelegramException as e:
             if e.error_code == 409:
                 print("⚠️ تعارض 409: نسخة أخرى تستخدم التوكن حالياً. إعادة المحاولة بعد 10 ثوانٍ...")
